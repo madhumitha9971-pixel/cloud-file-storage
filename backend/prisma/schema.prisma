@@ -1,0 +1,136 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum SharePermission {
+  VIEW
+  DOWNLOAD
+}
+
+enum AuditAction {
+  AUTH_REGISTER
+  AUTH_LOGIN
+  AUTH_LOGOUT
+  FOLDER_CREATE
+  FILE_UPLOAD_INIT
+  FILE_UPLOAD_COMPLETE
+  FILE_VIEW
+  FILE_DOWNLOAD
+  FILE_DELETE
+  FILE_SHARE_USER
+  FILE_SHARE_LINK_CREATE
+  FILE_SHARE_LINK_REVOKE
+  QUOTA_UPDATE
+}
+
+model User {
+  id            String         @id @default(uuid())
+  email         String         @unique
+  name          String
+  passwordHash  String
+  role          Role           @default(USER)
+  quotaBytes    BigInt         @default(1073741824)
+  usedBytes     BigInt         @default(0)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  folders       Folder[]
+  files         FileItem[]
+  userShares    FileShare[]
+  shareLinks    ShareLink[]
+  auditLogs     AuditLog[]
+  refreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model Folder {
+  id        String     @id @default(uuid())
+  name      String
+  ownerId   String
+  owner     User       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  parentId  String?
+  parent    Folder?    @relation("FolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children  Folder[]   @relation("FolderTree")
+  files     FileItem[]
+  createdAt DateTime   @default(now())
+
+  @@index([ownerId, parentId])
+}
+
+model FileItem {
+  id          String      @id @default(uuid())
+  name        String
+  s3Key       String      @unique
+  mimeType    String
+  sizeBytes   BigInt
+  scanStatus  String      @default("PENDING")
+  isCompleted Boolean     @default(false)
+  ownerId     String
+  owner       User        @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  folderId    String?
+  folder      Folder?     @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  shares      FileShare[]
+  shareLinks  ShareLink[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([ownerId, folderId])
+  @@index([name])
+}
+
+model FileShare {
+  id           String          @id @default(uuid())
+  fileId       String
+  file         FileItem        @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  sharedWithId String
+  sharedWith   User            @relation(fields: [sharedWithId], references: [id], onDelete: Cascade)
+  permission   SharePermission
+  createdAt    DateTime        @default(now())
+
+  @@unique([fileId, sharedWithId])
+}
+
+model ShareLink {
+  id           String          @id @default(uuid())
+  tokenHash    String          @unique
+  fileId       String
+  file         FileItem        @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  createdById  String
+  createdBy    User            @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  permission   SharePermission @default(VIEW)
+  passwordHash String?
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime        @default(now())
+}
+
+model AuditLog {
+  id        String      @id @default(uuid())
+  actorId   String?
+  actor     User?       @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action    AuditAction
+  targetId  String?
+  meta      Json?
+  ipAddress String?
+  createdAt DateTime    @default(now())
+
+  @@index([actorId, createdAt])
+}
